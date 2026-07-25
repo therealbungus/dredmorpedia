@@ -14,85 +14,99 @@ Dredmor.Helper = {};
 */
 Dredmor.Helper.RecoverImageError = function(img)
 {
-	// Initialise our indeces
-	var index = $(img).data('errorRecoveryIndex');
-	var index2 = $(img).data('errorRecoveryPaddingIndex');
-	var originalPath = $(img).data('originalPath');
+	var self = Dredmor.Helper.RecoverImageError;
+
+	self.queue = self.queue || [];
+	self.scheduled = self.scheduled || false;
+
+	if (self.queue.indexOf(img) === -1) {
+		self.queue.push(img);
+	}
+
+	if (!self.scheduled) {
+		self.scheduled = true;
+		setTimeout(self.ProcessQueue, 0);
+	}
+}
+
+Dredmor.Helper.RecoverImageError.ProcessQueue = function()
+{
+	var self = Dredmor.Helper.RecoverImageError;
+	self.scheduled = false;
+
+	var img = self.queue.shift();
+	if (!img) {
+		return;
+	}
+
+	self.ProcessImage(img);
+
+	if (self.queue.length) {
+		self.scheduled = true;
+		setTimeout(self.ProcessQueue, self.delay || 16);
+	}
+}
+
+Dredmor.Helper.RecoverImageError.ProcessImage = function(img)
+{
+	var self = Dredmor.Helper.RecoverImageError;
+	var sourceList = Dredmor.Source.GetActiveList();
+
+	var index = $(img).data('errorRecoveryIndex') || 0;
+	var index2 = $(img).data('errorRecoveryPaddingIndex') || 1;
+	var originalPath = $(img).data('originalPath') || $(img).attr('src');
 	var triedLocalStorage = $(img).data('triedLocalStorage');
 
-	if (!index) {
-		index = 0;
-	}
-	if (!index2) {
-		index2 = 1;
-	}
-	if (!originalPath) {
-		originalPath = $(img).attr('src');
-		$(img).data('originalPath', originalPath);
-	}
+	$(img).data('originalPath', originalPath);
 
-	// Check if we've stored a previous attempt in localStorage, in case we've done this before.
-	let local = localStorage.getItem(originalPath);
-	if (!triedLocalStorage && local !== null && local !== originalPath) {
-		console.debug('Attempting recovery of image ' + originalPath + ' by loading saved path ' + local);
-		$(img).attr('src', local);
+	var currentSrc = $(img).attr('src');
+	var rememberedPath = localStorage.getItem(originalPath);
+
+	if (!triedLocalStorage && rememberedPath && rememberedPath !== originalPath) {
+		console.debug('Attempting recovery of image', originalPath, 'by loading saved path', rememberedPath);
+		$(img).attr('src', rememberedPath);
 		$(img).data('triedLocalStorage', 1);
 	}
-
-	// Determine if we've exhausted the possible sets of padding zeros
 	else if (index2 <= 4) {
-		// Split out the file from the rest of the path, then split it on any number of zeros
-		var oldPath = $(img).attr('src');
-		var pathMidIndex = oldPath.lastIndexOf('/');
-		var pathStart = oldPath.substring(0, pathMidIndex);
-		var pathEnd = oldPath.substring(pathMidIndex + 1);
+		var separator = currentSrc.lastIndexOf('/');
+		var pathStart = currentSrc.substring(0, separator);
+		var pathEnd = currentSrc.substring(separator + 1);
 		var pathEndSplit = pathEnd.split(/0+/);
-		// Generate a new number of zeros, and replace them in the path
-		var zeros = "0".repeat(index2);
-		var newPath = pathStart + '/' + pathEndSplit[0] + zeros + pathEndSplit[1];
 
-		// Check that this path even contained zeros
 		if (pathEndSplit.length > 1) {
-			$(img).attr('src', newPath);
-			localStorage.setItem(originalPath, newPath);
-			console.debug('Attempting recovery of image ' + oldPath + ' by changing padding to ' + newPath);
-			index2 = index2 + 1;
+			var candidate = pathStart + '/' + pathEndSplit[0] + '0'.repeat(index2) + pathEndSplit[1];
+			$(img).attr('src', candidate);
+			localStorage.setItem(originalPath, candidate);
+			console.debug('Attempting recovery of image', currentSrc, 'by changing padding to', candidate);
+			index2 += 1;
 		}
 		else {
 			index2 = 6;
 		}
 	}
-	if (index2 > 4) {
-		// Determine if we've exhausted our recovery options
-		if (index >= Dredmor.Source.GetActiveList().length - 1) {
-			// Tried all data folders - can't find image
-		} else {
-			// Try next data folder
 
-			// Split src into array of [before first slash, everything after]
-			var splitSrc = $(img).attr('src').split(/\/(.+)?/);
+	if (index2 > 4 && index < sourceList.length - 1) {
+		var splitSrc = currentSrc.split(/\/(.+)?/);
+		var fallbackPath = currentSrc;
 
-			if (splitSrc.length > 1) {
-				$(img).attr('src', Dredmor.Source.GetActiveList()[index].dir + '/' + splitSrc[1]);
-				localStorage.setItem(originalPath, Dredmor.Source.GetActiveList()[index].dir + '/' + splitSrc[1]);
-				console.debug('Attempting recovery of image ' + splitSrc[1] + ' by changing root from ' + splitSrc[0] + ' to ' + Dredmor.Source.GetActiveList()[index].dir);
-			}
-			else {
-				$(img).attr('src', $(img).attr('src'));
-				localStorage.setItem(originalPath, $(img).attr('src'));
-			}
+		if (splitSrc.length > 1) {
+			fallbackPath = sourceList[index].dir + '/' + splitSrc[1];
+			console.debug('Attempting recovery of image', splitSrc[1], 'by changing root from', splitSrc[0], 'to', sourceList[index].dir);
+		}
 
-			// Update our indeces
-			index = index + 1;
-			if (index2 != 6) {
-				index2 = 1;
-			}
+		$(img).attr('src', fallbackPath);
+		localStorage.setItem(originalPath, fallbackPath);
+
+		index += 1;
+		if (index2 !== 6) {
+			index2 = 1;
 		}
 	}
 
-	// Store our indeces
-	$(img).data('errorRecoveryPaddingIndex', index2);
-	$(img).data('errorRecoveryIndex', index);
+	$(img).data({
+		errorRecoveryIndex: index,
+		errorRecoveryPaddingIndex: index2
+	});
 }
 	
 /**
